@@ -17,6 +17,9 @@ designated initializers; every field is optional and zero means the default.
 | `stream_nodes` | streaming block input, see [Large data](Large-Data) |
 | `error_texts` | your error texts, see [Status and errors](Status-and-Errors) |
 | `options` | leniencies, below |
+| `common` | your own common commands (`*SAV`, `*OPT?`, ...), see [Command tree](Command-Tree#common-commands) |
+| `clear` | called by `*CLS` after the library's status data is cleared |
+| `self_test` | `*TST?` answers its result; without it `*TST?` answers 0 |
 
 Several instruments or interfaces in one firmware (a USBTMC and a UART port,
 say) each get their own context and configuration; trees and tables can be
@@ -34,14 +37,17 @@ shared.
 ## Compile-time limits
 
 Override with `-D` for the library **and** every file that includes its
-headers (they change the size of the context).
+headers (they change the size of the context). A value outside the range
+shown is a compile error, and `viper_scpi_init()` returns -220 without
+touching the context if the application's context size differs from the
+library's.
 
 | Macro | Default | Meaning |
 | --- | --- | --- |
 | `VIPER_SCPI_BUFFER_SIZE` | 128 | bytes of one program message, blocks included |
 | `VIPER_SCPI_MAX_PARAMS` | 8 | parameters per command |
-| `VIPER_SCPI_MAX_RECURSION_DEPTH` | 8 | mnemonics per header, including the inherited path |
-| `VIPER_SCPI_MAX_SUFFIXES` | 4 | numeric suffixes recorded per command |
+| `VIPER_SCPI_MAX_RECURSION_DEPTH` | 8 | mnemonics per header, including the inherited path (1..255) |
+| `VIPER_SCPI_MAX_SUFFIXES` | 4 | numeric suffixes recorded per command, 1..255 (later ones read as the default) |
 | `VIPER_SCPI_ERROR_QUEUE_SIZE` | 8 | error queue entries (2..255) |
 | `VIPER_SCPI_DOUBLE_DIGITS` | 15 | significant digits of `viper_scpi_result_double()` (1..17) |
 | `VIPER_SCPI_DEFAULT_MANUFACTURER` etc. | `VIPER`, `SCPI`, `0`, `0.1.0` | `*IDN?` fields when the configuration leaves them NULL |
@@ -53,15 +59,17 @@ data (CI fails the build if it ever does).
 
 | | Size with default limits |
 | --- | --- |
-| `viper_scpi_context_t` on Cortex-M (32-bit) | 436 bytes |
-| `viper_scpi_context_t` on a 64-bit host | 648 bytes |
+| `viper_scpi_context_t` on Cortex-M (32-bit) | 444 bytes |
+| `viper_scpi_context_t` on a 64-bit host | 664 bytes |
 | output buffer (message-exchange model) | `output_size`, your choice |
-| stack | about 0.6 KB for a typical three-level command, up to about 1.4 KB for a header of 8 mnemonics with as many skipped optional ones, plus your callback's own use (see below) |
+| stack | about 0.6 KB for a typical three-level command, up to about 2 KB for a header of 8 mnemonics through optional nodes that finally fails to match, plus your callback's own use (see below) |
 
-Stack figures come from `-fstack-usage` (arm-none-eabi-gcc 13.2, `-Os`,
-Cortex-M0+): the input path costs about 260 bytes, `resolve_header()` 120, and
-tree resolution recurses with 56 bytes per mnemonic matched or skipped plus 32
-per tree level. The C library's `strtod`/`snprintf` add their own stack when
+Stack figures were measured on an emulated Cortex-M0+ (arm-none-eabi-gcc
+13.2, `-Os`), from `viper_scpi_input_buffer()` down: `SYST:ERR?` needs about
+630 bytes; a header of 8 mnemonics through nodes such as `B[:Q2]` that fails
+at the last one needs about 1960, because tree resolution recurses with 56
+bytes for every mnemonic matched or skipped, 56 more at the end of every
+node's pattern, and 32 per tree level. The C library's `strtod`/`snprintf` add their own stack when
 doubles are used.
 
 The largest contributors are the line buffer (`VIPER_SCPI_BUFFER_SIZE`), the

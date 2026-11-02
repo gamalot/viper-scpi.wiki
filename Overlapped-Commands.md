@@ -60,8 +60,11 @@ While a message is suspended:
 
 - `viper_scpi_busy()` is true and **input is refused**. The transport should
   hold the controller off: USBTMC NAKs bulk-OUT, a UART deasserts RTS or
-  buffers. Bytes fed anyway are dropped and reported as -363 at their message
-  end.
+  buffers, or keeps them in its receive ring. Bytes fed anyway are refused:
+  the message they belong to is dropped whole -- also if the suspension ends
+  before its last byte -- and reported as -363 at its end.
+  `viper_scpi_input_until_busy()` feeds a chunk only up to the message that
+  suspends and returns how many bytes it took, so the rest can be fed later.
 - In the message-exchange model the response is not readable yet (MAV clear;
   `viper_scpi_output_read()` returns nothing), because the response message is
   not complete. In the stream model, responses produced before the suspension
@@ -109,3 +112,28 @@ void on_adc_done(float value)    /* from the main loop */
 
 A controller then gets the effect of `READ?` by sending `INIT;*WAI;FETC?` as
 one message: `FETC?` runs only once the reading exists.
+
+## Slow queries: `viper_scpi_defer()`
+
+When the host just sends `READ?` (or `MEAS:CURR?`) and the answer takes time,
+the query itself can wait without blocking the main loop:
+
+```c
+static viper_scpi_result_t cmd_read(viper_scpi_context_t *ctx)   /* READ? */
+{
+    if (!viper_scpi_resumed(ctx)) {
+        adc_start_conversion();       /* on_adc_done() calls op_end() */
+        viper_scpi_op_begin(ctx);
+        viper_scpi_defer(ctx);        /* finish me later */
+        return VIPER_SCPI_RES_OK;
+    }
+    viper_scpi_result_double_digits(ctx, g_reading, 7);
+    return VIPER_SCPI_RES_OK;
+}
+```
+
+The message is suspended as at `*WAI` (`viper_scpi_busy()` is true, the reply
+is not readable yet). Once no operation is pending, `viper_scpi_poll()` calls
+the callback again with the same parameters and suffixes and
+`viper_scpi_resumed()` true; that call writes the result, and the rest of the
+message runs. `viper_scpi_device_clear()` cancels it like any suspension.
